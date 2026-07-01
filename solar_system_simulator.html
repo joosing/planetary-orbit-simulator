@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>태양·지구·금성 궤도 시뮬레이터 (SPICE 궤도요소 기반)</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0a1a; color: #e0e0ff; font-family: 'Segoe UI', sans-serif; overflow: hidden; }
+  #canvas-container { position: fixed; inset: 0; }
+  #ui { position: fixed; top: 0; left: 0; width: 320px; background: rgba(5,5,20,0.85); backdrop-filter: blur(8px); border-right: 1px solid #2a2a5a; height: 100vh; overflow-y: auto; padding: 16px; z-index: 10; }
+  h1 { font-size: 13px; color: #88aaff; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
+  .subtitle { font-size: 10px; color: #556; margin-bottom: 16px; }
+  .section { background: rgba(255,255,255,0.04); border: 1px solid #1e2050; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .section-title { font-size: 10px; color: #6688cc; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+  label { font-size: 11px; color: #99aacc; display: block; margin-bottom: 3px; }
+  input[type="datetime-local"] { width: 100%; background: #0d0d2a; border: 1px solid #2a3060; border-radius: 4px; color: #ccdeff; padding: 6px 8px; font-size: 12px; outline: none; }
+  input[type="datetime-local"]:focus { border-color: #4466cc; }
+  .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+  button { flex: 1; padding: 7px; border-radius: 4px; border: 1px solid #2a3060; background: #121230; color: #aabbee; font-size: 11px; cursor: pointer; transition: all 0.15s; }
+  button:hover { background: #1e2050; border-color: #4466aa; color: #cce; }
+  button.active { background: #1a3066; border-color: #4488ff; color: #88ccff; }
+  #speed-label { font-size: 11px; color: #99aacc; margin-top: 8px; margin-bottom: 3px; }
+  input[type="range"] { width: 100%; accent-color: #4488ff; }
+  .angle-box { border-radius: 6px; padding: 10px; margin-bottom: 6px; }
+  .angle-box.sun  { background: rgba(255,200,50,0.08); border: 1px solid rgba(255,200,50,0.25); }
+  .angle-box.earth{ background: rgba(50,150,255,0.08); border: 1px solid rgba(50,150,255,0.25); }
+  .angle-box.venus{ background: rgba(255,140,50,0.08); border: 1px solid rgba(255,140,50,0.25); }
+  .angle-name { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 2px; }
+  .angle-val  { font-size: 20px; font-weight: bold; font-variant-numeric: tabular-nums; }
+  .angle-desc { font-size: 10px; color: #667; margin-top: 2px; }
+  .sun .angle-name  { color: #ffc832; }
+  .sun .angle-val   { color: #ffe080; }
+  .earth .angle-name{ color: #3296ff; }
+  .earth .angle-val { color: #88ccff; }
+  .venus .angle-name{ color: #ff8c32; }
+  .venus .angle-val { color: #ffbb77; }
+  .coord-row { display: flex; justify-content: space-between; font-size: 10px; color: #667; margin-top: 4px; }
+  .coord-row span { color: #99aacc; font-variant-numeric: tabular-nums; }
+  .elongation-bar { height: 4px; background: #111; border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .elongation-fill { height: 100%; border-radius: 2px; transition: width 0.3s; }
+  .legend { display: flex; flex-direction: column; gap: 6px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .info-row { display: flex; justify-content: space-between; font-size: 10px; color: #667; }
+  .info-row span { color: #aabbdd; }
+  #date-display { font-size: 11px; color: #6688cc; text-align: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  #hint { position: fixed; bottom: 12px; right: 12px; font-size: 10px; color: #334; text-align: right; line-height: 1.7; }
+</style>
+</head>
+<body>
+<div id="canvas-container"><canvas id="c"></canvas></div>
+
+<div id="ui">
+  <h1>🪐 태양계 궤도 시뮬레이터</h1>
+  <div class="subtitle">NASA SPICE J2000 궤도요소 기반 · 케플러 역학</div>
+
+  <div class="section">
+    <div class="section-title">날짜 및 시간 (UTC)</div>
+    <label>기준 시각</label>
+    <input type="datetime-local" id="dt-input" step="60">
+    <div id="date-display">—</div>
+    <div class="btn-row">
+      <button id="btn-play" onclick="togglePlay()">▶ 재생</button>
+      <button onclick="stepDay(-1)">◀ -1일</button>
+      <button onclick="stepDay(1)">+1일 ▶</button>
+    </div>
+    <div id="speed-label">재생 속도: <span id="speed-val">1일/s</span></div>
+    <input type="range" id="speed-range" min="0" max="6" step="1" value="1" oninput="updateSpeed(this.value)">
+  </div>
+
+  <div class="section">
+    <div class="section-title">내각 (삼각형 Sun–Earth–Venus)</div>
+    <div class="angle-box sun">
+      <div class="angle-name">☀ 태양 꼭짓점</div>
+      <div class="angle-val" id="ang-sun">—</div>
+      <div class="angle-desc">태양에서 지구↔금성 사이각 (이각)</div>
+    </div>
+    <div class="angle-box earth">
+      <div class="angle-name">🌍 지구 꼭짓점</div>
+      <div class="angle-val" id="ang-earth">—</div>
+      <div class="angle-desc">금성의 이각 (elongation)</div>
+      <div class="elongation-bar"><div class="elongation-fill" id="elong-fill" style="background:#3296ff;width:0%"></div></div>
+    </div>
+    <div class="angle-box venus">
+      <div class="angle-name">♀ 금성 꼭짓점</div>
+      <div class="angle-val" id="ang-venus">—</div>
+      <div class="angle-desc">금성에서 지구↔태양 사이각</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">위치 (황도 좌표계 · AU)</div>
+    <div style="margin-bottom:6px">
+      <div class="angle-name" style="color:#ffc832;font-size:10px;margin-bottom:2px">☀ 태양</div>
+      <div class="coord-row">X <span id="sx">—</span> Y <span id="sy">—</span> Z <span id="sz">—</span></div>
+    </div>
+    <div style="margin-bottom:6px">
+      <div class="angle-name" style="color:#3296ff;font-size:10px;margin-bottom:2px">🌍 지구</div>
+      <div class="coord-row">X <span id="ex">—</span> Y <span id="ey">—</span> Z <span id="ez">—</span></div>
+    </div>
+    <div>
+      <div class="angle-name" style="color:#ff8c32;font-size:10px;margin-bottom:2px">♀ 금성</div>
+      <div class="coord-row">X <span id="vx">—</span> Y <span id="vy">—</span> Z <span id="vz">—</span></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">거리</div>
+    <div class="info-row">태양–지구 <span id="d-se">—</span></div>
+    <div class="info-row" style="margin-top:4px">태양–금성 <span id="d-sv">—</span></div>
+    <div class="info-row" style="margin-top:4px">지구–금성 <span id="d-ev">—</span></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">범례</div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#ffe060;box-shadow:0 0 6px #ffe060"></div>태양 (중심 · 0 AU)</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#3399ff;box-shadow:0 0 6px #3399ff"></div>지구 (1.000 AU)</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ff8844;box-shadow:0 0 6px #ff8844"></div>금성 (0.723 AU)</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#ffff33;border-radius:0;width:20px;height:2px"></div>삼각형 / 내각선</div>
+    </div>
+  </div>
+</div>
+
+<div id="hint">마우스 드래그: 시점 회전<br>스크롤: 줌 인/아웃<br>오른쪽 드래그: 이동</div>
+
+<script>
+// ─── 케플러 궤도요소 (NASA SPICE / JPL DE430 기반 J2000.0) ───────────────────
+// 출처: Astronomical Almanac / JPL Horizons 황도면 궤도요소
+const PLANETS = {
+  earth: {
+    a: 1.000001018,   // 장반축 (AU)
+    e: 0.01670862,    // 이심률
+    i: 0.00005,       // 궤도경사각 (°)
+    O: -11.26064,     // 승교점경도 (°)
+    w: 102.94719,     // 근일점경도 (°)
+    L0: 100.46435,    // J2000 평균경도 (°)
+    dL: 35999.37244981, // 평균운동 (°/Julian century)
+    color: 0x3399ff,
+    glowColor: '#3399ff',
+    radius: 0.03,
+    name: '지구'
+  },
+  venus: {
+    a: 0.72333566,
+    e: 0.00677323,
+    i: 3.39467605,
+    O: 76.67984255,
+    w: 131.60246718,
+    L0: 181.97909950,
+    dL: 58517.81538729,
+    color: 0xff8844,
+    glowColor: '#ff8844',
+    radius: 0.028,
+    name: '금성'
+  }
+};
+
+// ─── 케플러 방정식 풀기 (뉴턴-랍슨) ───────────────────────────────────────────
+function solveKepler(M, e) {
+  let E = M;
+  for (let i = 0; i < 50; i++) {
+    const dE = (M - E + e * Math.sin(E)) / (1 - e * Math.cos(E));
+    E += dE;
+    if (Math.abs(dE) < 1e-12) break;
+  }
+  return E;
+}
+
+const DEG = Math.PI / 180;
+
+function planetPos(p, jd) {
+  // Julian centuries since J2000.0
+  const T = (jd - 2451545.0) / 36525.0;
+  // 평균경도
+  const L = (p.L0 + p.dL * T) * DEG;
+  // 근일점경도
+  const varpi = p.w * DEG;
+  // 평균근점이각
+  let M = L - varpi;
+  M = ((M % (2*Math.PI)) + 2*Math.PI) % (2*Math.PI);
+  // 이심근점이각
+  const E = solveKepler(M, p.e);
+  // 진근점이각
+  const nu = 2 * Math.atan2(
+    Math.sqrt(1+p.e) * Math.sin(E/2),
+    Math.sqrt(1-p.e) * Math.cos(E/2)
+  );
+  // 궤도내 거리 (AU)
+  const r = p.a * (1 - p.e * Math.cos(E));
+  // 궤도면 좌표 (근일점 기준)
+  const xOrb = r * Math.cos(nu);
+  const yOrb = r * Math.sin(nu);
+
+  // 황도면 좌표 변환
+  const O = p.O * DEG;
+  const iRad = p.i * DEG;
+  const w = (p.w - p.O) * DEG; // 근일점편각
+
+  const cosO = Math.cos(O), sinO = Math.sin(O);
+  const cosi = Math.cos(iRad), sini = Math.sin(iRad);
+  const cosw = Math.cos(w), sinw = Math.sin(w);
+
+  // 회전행렬 (페리포컬 → 황도)
+  const x = (cosO*cosw - sinO*sinw*cosi)*xOrb + (-cosO*sinw - sinO*cosw*cosi)*yOrb;
+  const y = (sinO*cosw + cosO*sinw*cosi)*xOrb + (-sinO*sinw + cosO*cosw*cosi)*yOrb;
+  const z = (sinw*sini)*xOrb + (cosw*sini)*yOrb;
+
+  return { x, y, z, r };
+}
+
+function dateToJD(date) {
+  // date: UTC Date object → Julian Date
+  return date.getTime() / 86400000 + 2440587.5;
+}
+
+function jdToDate(jd) {
+  return new Date((jd - 2440587.5) * 86400000);
+}
+
+// ─── 궤도 경로 샘플링 ────────────────────────────────────────────────────────
+function orbitPath(p, jd, n=360) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const jdStep = jd - 365.25 * 0.5 + (365.25 * i / n);
+    const pos = planetPos(p, jdStep);
+    pts.push(pos.x, pos.z, pos.y); // XZY (Three.js Y-up)
+  }
+  return pts;
+}
+
+// ─── 각도 계산 ────────────────────────────────────────────────────────────────
+function angleBetween(A, B, C) {
+  // angle at vertex B, between BA and BC
+  const BAx = A.x-B.x, BAy = A.y-B.y, BAz = A.z-B.z;
+  const BCx = C.x-B.x, BCy = C.y-B.y, BCz = C.z-B.z;
+  const dot = BAx*BCx + BAy*BCy + BAz*BCz;
+  const lenBA = Math.sqrt(BAx*BAx+BAy*BAy+BAz*BAz);
+  const lenBC = Math.sqrt(BCx*BCx+BCy*BCy+BCz*BCz);
+  if (lenBA < 1e-12 || lenBC < 1e-12) return 0;
+  return Math.acos(Math.max(-1, Math.min(1, dot / (lenBA*lenBC)))) / DEG;
+}
+
+// ─── Three.js 렌더러 ──────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const W = () => window.innerWidth, H = () => window.innerHeight;
+
+// 미니멀 Three.js-like WebGL 렌더러를 직접 구현하는 대신
+// CDN Three.js를 동적 로드합니다.
+const script = document.createElement('script');
+script.src = 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.min.js';
+document.head.appendChild(script);
+
+script.onload = () => {
+  const THREE = window.THREE;
+
+  // ── 씬 설정 ──────────────────────────────────────────────────────────────
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(W(), H());
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.8;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x020208);
+
+  const camera = new THREE.PerspectiveCamera(45, W()/H(), 0.01, 100);
+  camera.position.set(0, 2.2, 3.5);
+  camera.lookAt(0, 0, 0);
+
+  // 별 배경
+  const starGeo = new THREE.BufferGeometry();
+  const starVerts = [];
+  for (let i = 0; i < 4000; i++) {
+    const r = 50 + Math.random()*30;
+    const theta = Math.random()*Math.PI*2;
+    const phi = Math.acos(2*Math.random()-1);
+    starVerts.push(r*Math.sin(phi)*Math.cos(theta), r*Math.cos(phi), r*Math.sin(phi)*Math.sin(theta));
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+  scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.08, sizeAttenuation: true })));
+
+  // 환경광
+  scene.add(new THREE.AmbientLight(0x111133, 1));
+  const sunLight = new THREE.PointLight(0xfff0cc, 3, 30);
+  sunLight.position.set(0,0,0);
+  scene.add(sunLight);
+
+  // ── 태양 ─────────────────────────────────────────────────────────────────
+  const sunGeo = new THREE.SphereGeometry(0.08, 32, 32);
+  const sunMat = new THREE.MeshBasicMaterial({ color: 0xffe060 });
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  scene.add(sunMesh);
+
+  // 태양 글로우
+  const sunGlowGeo = new THREE.SphereGeometry(0.12, 32, 32);
+  const sunGlowMat = new THREE.MeshBasicMaterial({ color: 0xffcc00, transparent: true, opacity: 0.15 });
+  scene.add(new THREE.Mesh(sunGlowGeo, sunGlowMat));
+
+  // ── 행성 메시 팩토리 ─────────────────────────────────────────────────────
+  function makePlanet(color, r) {
+    const geo = new THREE.SphereGeometry(r, 32, 32);
+    const mat = new THREE.MeshPhongMaterial({ color, emissive: color, emissiveIntensity: 0.3, shininess: 60 });
+    const mesh = new THREE.Mesh(geo, mat);
+    scene.add(mesh);
+    return mesh;
+  }
+
+  const earthMesh = makePlanet(0x3399ff, 0.03);
+  const venusMesh = makePlanet(0xff8844, 0.028);
+
+  // ── 궤도 선 ─────────────────────────────────────────────────────────────
+  function makeOrbit(color) {
+    const geo = new THREE.BufferGeometry();
+    const mat = new THREE.LineBasicMaterial({ color, opacity: 0.35, transparent: true });
+    const line = new THREE.LineLoop(geo, mat);
+    scene.add(line);
+    return { geo, line };
+  }
+  const earthOrbit = makeOrbit(0x3399ff);
+  const venusOrbit = makeOrbit(0xff8844);
+
+  // ── 삼각형 연결선 ────────────────────────────────────────────────────────
+  const triGeo = new THREE.BufferGeometry();
+  const triBuf = new Float32Array(4*3); // 4점 (S→E→V→S)
+  triGeo.setAttribute('position', new THREE.BufferAttribute(triBuf, 3));
+  const triLine = new THREE.Line(triGeo, new THREE.LineBasicMaterial({ color: 0xffff44, opacity: 0.6, transparent: true }));
+  scene.add(triLine);
+
+  // 각도 호 표시용
+  const arcGroup = new THREE.Group();
+  scene.add(arcGroup);
+
+  function makeArc(vertex, A, B, radius, color, segments=40) {
+    const vA = new THREE.Vector3(A.x, A.z, A.y).sub(new THREE.Vector3(vertex.x, vertex.z, vertex.y)).normalize();
+    const vB = new THREE.Vector3(B.x, B.z, B.y).sub(new THREE.Vector3(vertex.x, vertex.z, vertex.y)).normalize();
+    const pts = [];
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const v = vA.clone().lerp(vB, t).normalize().multiplyScalar(radius);
+      pts.push(new THREE.Vector3(vertex.x + v.x, vertex.z + v.y, vertex.y + v.z));
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    return new THREE.Line(geo, new THREE.LineBasicMaterial({ color, opacity: 0.8, transparent: true }));
+  }
+
+  // ── 드래그 / 줌 컨트롤 ──────────────────────────────────────────────────
+  let isDragging = false, isRightDrag = false;
+  let prevX = 0, prevY = 0;
+  let theta = 0.4, phi = 1.0, radius = 3.8;
+  let panX = 0, panY = 0;
+
+  canvas.addEventListener('mousedown', e => {
+    isDragging = true;
+    isRightDrag = e.button === 2;
+    prevX = e.clientX; prevY = e.clientY;
+  });
+  canvas.addEventListener('mousemove', e => {
+    if (!isDragging) return;
+    const dx = e.clientX - prevX, dy = e.clientY - prevY;
+    if (isRightDrag) { panX -= dx*0.003; panY += dy*0.003; }
+    else { theta -= dx*0.007; phi = Math.max(0.05, Math.min(Math.PI-0.05, phi + dy*0.007)); }
+    prevX = e.clientX; prevY = e.clientY;
+  });
+  canvas.addEventListener('mouseup', () => isDragging = false);
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', e => {
+    radius = Math.max(0.5, Math.min(20, radius + e.deltaY * 0.003));
+  }, { passive: true });
+
+  // 터치 지원
+  let lastTouchDist = null;
+  canvas.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) { isDragging = true; prevX = e.touches[0].clientX; prevY = e.touches[0].clientY; }
+    else if (e.touches.length === 2) lastTouchDist = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+  });
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (e.touches.length === 1 && isDragging) {
+      const dx = e.touches[0].clientX - prevX, dy = e.touches[0].clientY - prevY;
+      theta -= dx*0.007; phi = Math.max(0.05, Math.min(Math.PI-0.05, phi + dy*0.007));
+      prevX = e.touches[0].clientX; prevY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+      if (lastTouchDist) radius = Math.max(0.5, Math.min(20, radius * (lastTouchDist/d)));
+      lastTouchDist = d;
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', () => { isDragging = false; lastTouchDist = null; });
+
+  // ── 날짜 상태 ─────────────────────────────────────────────────────────────
+  const dtInput = document.getElementById('dt-input');
+  // 현재 UTC 시각 초기값
+  const now = new Date();
+  const pad = n => String(n).padStart(2,'0');
+  dtInput.value = `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())}T${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}`;
+
+  let currentJD = dateToJD(now);
+  let playing = false;
+  const SPEEDS = [0.1, 1, 7, 30, 365, 365*10, 365*100]; // days/second
+  let speedIdx = 1;
+  let lastTime = null;
+
+  dtInput.addEventListener('change', () => {
+    const d = new Date(dtInput.value + ':00Z');
+    if (!isNaN(d)) currentJD = dateToJD(d);
+  });
+
+  window.togglePlay = function() {
+    playing = !playing;
+    document.getElementById('btn-play').textContent = playing ? '⏸ 일시정지' : '▶ 재생';
+    document.getElementById('btn-play').classList.toggle('active', playing);
+    if (playing) lastTime = null;
+  };
+  window.stepDay = function(d) { currentJD += d; syncDateInput(); };
+  window.updateSpeed = function(v) {
+    speedIdx = parseInt(v);
+    const labels = ['0.1일/s','1일/s','7일/s','30일/s','1년/s','10년/s','100년/s'];
+    document.getElementById('speed-val').textContent = labels[speedIdx];
+  };
+
+  function syncDateInput() {
+    const d = jdToDate(currentJD);
+    dtInput.value = `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    document.getElementById('date-display').textContent =
+      `${d.getUTCFullYear()}년 ${d.getUTCMonth()+1}월 ${d.getUTCDate()}일 ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+  }
+
+  function fmt(n, dec=4) { return n.toFixed(dec); }
+  function fmtAng(a) { return a.toFixed(2) + '°'; }
+
+  // ── 메인 루프 ─────────────────────────────────────────────────────────────
+  function update(ts) {
+    requestAnimationFrame(update);
+
+    // 시간 진행
+    if (playing) {
+      if (lastTime != null) {
+        const dt = Math.min((ts - lastTime) / 1000, 0.1); // 최대 0.1초 dt
+        currentJD += dt * SPEEDS[speedIdx];
+        syncDateInput();
+      }
+      lastTime = ts;
+    }
+
+    // 위치 계산
+    const sun = { x:0, y:0, z:0 };
+    const earth = planetPos(PLANETS.earth, currentJD);
+    const venus  = planetPos(PLANETS.venus,  currentJD);
+
+    // 메시 위치 (Three.js: Y-up, 황도면 → XZ 평면)
+    earthMesh.position.set(earth.x, earth.z * 0.3, earth.y);
+    venusMesh.position.set(venus.x, venus.z * 0.3, venus.y);
+
+    // 궤도 경로
+    const ePts = orbitPath(PLANETS.earth, currentJD);
+    const vPts = orbitPath(PLANETS.venus,  currentJD);
+    earthOrbit.geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(ePts.map((v,i)=>i%3===1?v*0.3:v)), 3));
+    venusOrbit.geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(vPts.map((v,i)=>i%3===1?v*0.3:v)), 3));
+    earthOrbit.geo.attributes.position.needsUpdate = true;
+    venusOrbit.geo.attributes.position.needsUpdate = true;
+
+    // 삼각형 선 (S→E→V→S)
+    triBuf[0]=0;    triBuf[1]=0;    triBuf[2]=0;
+    triBuf[3]=earth.x; triBuf[4]=earth.z*0.3; triBuf[5]=earth.y;
+    triBuf[6]=venus.x; triBuf[7]=venus.z*0.3; triBuf[8]=venus.y;
+    triBuf[9]=0;    triBuf[10]=0;   triBuf[11]=0;
+    triGeo.attributes.position.needsUpdate = true;
+
+    // 내각 계산
+    const angS = angleBetween(earth, sun,   venus);
+    const angE = angleBetween(sun,   earth,  venus);
+    const angV = angleBetween(sun,   venus,  earth);
+
+    // 호 그리기 갱신
+    arcGroup.clear();
+    const arcR = 0.12;
+    arcGroup.add(makeArc(sun,   earth, venus, arcR,   0xffe060));
+    arcGroup.add(makeArc(earth, sun,   venus, arcR*earth.r, 0x3399ff));
+    arcGroup.add(makeArc(venus, sun,   earth, arcR*venus.r, 0xff8844));
+
+    // UI 업데이트
+    document.getElementById('ang-sun').textContent   = fmtAng(angS);
+    document.getElementById('ang-earth').textContent = fmtAng(angE);
+    document.getElementById('ang-venus').textContent = fmtAng(angV);
+    document.getElementById('elong-fill').style.width = (angE/180*100).toFixed(1)+'%';
+
+    document.getElementById('sx').textContent = '0.0000';
+    document.getElementById('sy').textContent = '0.0000';
+    document.getElementById('sz').textContent = '0.0000';
+    document.getElementById('ex').textContent = fmt(earth.x);
+    document.getElementById('ey').textContent = fmt(earth.y);
+    document.getElementById('ez').textContent = fmt(earth.z);
+    document.getElementById('vx').textContent = fmt(venus.x);
+    document.getElementById('vy').textContent = fmt(venus.y);
+    document.getElementById('vz').textContent = fmt(venus.z);
+
+    const dse = earth.r;
+    const dsv = venus.r;
+    const dev = Math.sqrt((earth.x-venus.x)**2+(earth.y-venus.y)**2+(earth.z-venus.z)**2);
+    document.getElementById('d-se').textContent = dse.toFixed(6)+' AU';
+    document.getElementById('d-sv').textContent = dsv.toFixed(6)+' AU';
+    document.getElementById('d-ev').textContent = dev.toFixed(6)+' AU';
+
+    // 카메라
+    camera.position.set(
+      panX + radius * Math.sin(phi) * Math.sin(theta),
+      panY + radius * Math.cos(phi),
+      radius * Math.sin(phi) * Math.cos(theta)
+    );
+    camera.lookAt(panX, panY, 0);
+
+    // 리사이즈
+    if (renderer.domElement.width !== W() || renderer.domElement.height !== H()) {
+      renderer.setSize(W(), H());
+      camera.aspect = W()/H();
+      camera.updateProjectionMatrix();
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  syncDateInput();
+  requestAnimationFrame(update);
+};
+
+script.onerror = () => {
+  document.body.innerHTML += '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:red;font-size:18px">Three.js CDN 로드 실패 — 인터넷 연결을 확인하세요.</div>';
+};
+</script>
+</body>
+</html>
